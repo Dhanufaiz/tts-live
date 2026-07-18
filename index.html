@@ -68,6 +68,10 @@
   }
   .btn-ghost:hover{border-color:var(--primary);color:var(--primary);}
 
+  #skipped-notice{
+    background:#fffbeb;color:#92400e;border:1px solid #fde68a;border-radius:10px;
+    padding:10px 14px;font-size:13px;margin-top:12px;flex:0 0 auto;line-height:1.5;
+  }
   .host-layout{
     display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:22px;
     flex:1 1 auto;min-height:0;padding-top:16px;
@@ -134,6 +138,10 @@
     background:#eff6ff;color:var(--primary-dark);padding:10px 14px;border-radius:10px;
     font-weight:600;font-size:14px;margin-bottom:14px;
   }
+  #remote-skipped-note{
+    background:#fffbeb;color:#92400e;border:1px solid #fde68a;border-radius:8px;
+    padding:8px 12px;font-size:12.5px;margin-bottom:12px;line-height:1.4;
+  }
   .remote-group h4{
     font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);
     margin:16px 0 8px;
@@ -183,6 +191,7 @@
       <button class="btn-ghost" onclick="location.reload()">🔄 Acak Ulang</button>
     </div>
   </div>
+  <div id="skipped-notice" class="hidden"></div>
   <div class="host-layout">
     <div class="col-tts"><div class="grid-wrap" id="crossword-board"></div></div>
     <div class="col-clue"><div class="clues-box"><h3>Mendatar</h3><ul id="clues-across"></ul></div></div>
@@ -200,6 +209,7 @@
     <div id="remote-status"></div>
     <div id="remote-controls" class="hidden">
       <div class="remote-progress"><span>Progress</span><span id="remote-progress-text">0 / 0</span></div>
+      <div id="remote-skipped-note" class="hidden"></div>
       <div id="buttons-container"></div>
     </div>
   </div>
@@ -247,7 +257,7 @@ function initHost() {
     hostConnections.push(conn);
     updateHostStatus();
     conn.on('open', () => {
-      conn.send({ action: 'sync', answered: [...answeredIds] });
+      conn.send({ action: 'sync', answered: [...answeredIds], placed: placedWordsMaster.map(w => w.id) });
     });
     conn.on('data', (d) => {
       if (d.action === 'reveal') handleReveal(d.wordId);
@@ -387,6 +397,26 @@ function generateIntersectingCrossword(data) {
   renderGrid(cropped, rows, cols, placed);
   renderClueLists(placed);
   updateProgressBadge();
+
+  const skipped = data.filter(d => !placed.some(p => p.id === d.id));
+  showSkippedNotice(skipped);
+  broadcastPlacedList();
+}
+
+function showSkippedNotice(skipped) {
+  const el = document.getElementById('skipped-notice');
+  if (!el) return;
+  if (skipped.length === 0) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  el.classList.remove('hidden');
+  el.innerHTML = `⚠️ ${skipped.length} soal tidak berhasil dimasukkan ke papan (tidak ada kecocokan huruf dengan soal lain), jadi tidak ditampilkan di remote: ` +
+    skipped.map(s => `<strong>${s.word}</strong>`).join(', ');
+}
+
+function broadcastPlacedList() {
+  const placedIds = placedWordsMaster.map(w => w.id);
+  hostConnections.forEach(c => {
+    if (c.open) c.send({ action: 'sync', answered: [...answeredIds], placed: placedIds });
+  });
 }
 
 function cropAndNumber(grid, size, placed) {
@@ -467,6 +497,11 @@ function initRemote() {
   document.getElementById('remote-view').classList.remove('hidden');
 }
 
+let remoteAnsweredIds = new Set();
+let remotePlacedIds = null;   // ids of words actually on the board (from host); null = not known yet
+let remoteWordListReady = false;
+let remotePendingAnswered = [];
+
 function connectToHost() {
   const pin = document.getElementById('pin-input').value.trim().toUpperCase();
   if (!pin) return;
@@ -477,12 +512,13 @@ function connectToHost() {
     connection.on('open', () => {
       document.getElementById('remote-status').innerText = '✅ Terhubung ke layar utama';
       document.getElementById('remote-controls').classList.remove('hidden');
-      fetchData(() => renderRemoteButtons());
+      fetchData(() => { remoteWordListReady = true; tryRenderRemoteButtons(); });
     });
     connection.on('data', (d) => {
       if (d.action === 'sync') {
-        d.answered.forEach(id => markRemoteAnswered(id));
-        updateRemoteProgress();
+        remotePlacedIds = new Set(d.placed);
+        remotePendingAnswered = d.answered;
+        tryRenderRemoteButtons();
       } else if (d.action === 'answered') {
         markRemoteAnswered(d.wordId);
         updateRemoteProgress();
@@ -497,16 +533,34 @@ function connectToHost() {
   });
 }
 
-let remoteAnsweredIds = new Set();
+function tryRenderRemoteButtons() {
+  if (!remoteWordListReady || remotePlacedIds === null) return; // wait until both are known
+  renderRemoteButtons();
+  remotePendingAnswered.forEach(id => markRemoteAnswered(id));
+  updateRemoteProgress();
+}
 
 function renderRemoteButtons() {
   const container = document.getElementById('buttons-container');
-  container.innerHTML = wordList.map(item => `
+  const visibleWords = wordList.filter(item => remotePlacedIds.has(item.id));
+  const skippedCount = wordList.length - visibleWords.length;
+
+  container.innerHTML = visibleWords.map(item => `
     <button class="remote-btn" id="remote-btn-${item.id}" onclick="sendReveal(${item.id})">
       <span class="badge">${item.word.length}</span>
       <span class="clue-text"><strong>${item.word}</strong> — ${item.clue}</span>
     </button>
   `).join('');
+
+  const noteEl = document.getElementById('remote-skipped-note');
+  if (noteEl) {
+    if (skippedCount > 0) {
+      noteEl.classList.remove('hidden');
+      noteEl.innerText = `ℹ️ ${skippedCount} soal tidak dimuat karena tidak masuk ke papan TTS.`;
+    } else {
+      noteEl.classList.add('hidden');
+    }
+  }
   updateRemoteProgress();
 }
 
@@ -522,7 +576,7 @@ function markRemoteAnswered(id) {
 }
 
 function updateRemoteProgress() {
-  const total = wordList.length;
+  const total = remotePlacedIds ? remotePlacedIds.size : wordList.length;
   document.getElementById('remote-progress-text').innerText = `${remoteAnsweredIds.size} / ${total}`;
 }
 </script>
