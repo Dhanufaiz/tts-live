@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TTS Interaktif</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.1/dist/peerjs.min.js"></script>
+<style>
+  :root{
+    --bg:#f8fafc;
+    --grid-line:#0f172a;
+    --primary:#2563eb;
+    --primary-dark:#1d4ed8;
+    --text:#1e293b;
+    --muted:#64748b;
+    --border:#e2e8f0;
+    --answered:#10b981;
+    --card:#ffffff;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    background:var(--bg);
+    color:var(--text);
+  }
+  body.host-active{height:100vh;overflow:hidden;}
+
+  /* ---------- Landing ---------- */
+  #role-selection{
+    min-height:100vh;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;
+    padding:24px;
+  }
+  #role-selection h1{font-size:26px;margin:0;color:var(--text);}
+  .role-cards{display:flex;gap:18px;flex-wrap:wrap;justify-content:center;}
+  .role-card{
+    width:220px;padding:28px 20px;background:var(--card);border:1px solid var(--border);
+    border-radius:16px;cursor:pointer;text-align:center;box-shadow:0 2px 6px rgba(15,23,42,.05);
+    transition:transform .15s, box-shadow .15s;font-size:16px;font-weight:600;color:var(--text);
+  }
+  .role-card:hover{transform:translateY(-3px);box-shadow:0 10px 20px rgba(15,23,42,.08);border-color:var(--primary);}
+  .role-card .icon{font-size:36px;display:block;margin-bottom:10px;}
+
+  .hidden{display:none !important;}
+
+  /* ---------- Host / TTS screen ---------- */
+  #host-view{display:flex;flex-direction:column;height:100vh;padding:16px 22px;}
+  .host-topbar{
+    display:flex;align-items:center;justify-content:space-between;
+    padding-bottom:12px;border-bottom:1px solid var(--border);flex:0 0 auto;
+  }
+  .host-topbar h1{font-size:20px;margin:0;}
+  .host-meta{display:flex;align-items:center;gap:14px;font-size:14px;color:var(--muted);}
+  .pin-badge{
+    background:var(--text);color:#fff;font-weight:700;letter-spacing:2px;
+    padding:6px 12px;border-radius:8px;font-size:15px;
+  }
+  .status-dot{width:9px;height:9px;border-radius:50%;background:#cbd5e1;display:inline-block;margin-right:6px;}
+  .status-dot.on{background:var(--answered);}
+  .progress-badge{
+    background:#eff6ff;color:var(--primary-dark);padding:6px 12px;border-radius:8px;font-weight:600;
+  }
+  .btn-ghost{
+    background:transparent;border:1px solid var(--border);color:var(--muted);
+    padding:6px 12px;border-radius:8px;cursor:pointer;font-size:13px;
+  }
+  .btn-ghost:hover{border-color:var(--primary);color:var(--primary);}
+
+  .host-layout{
+    display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:22px;
+    flex:1 1 auto;min-height:0;padding-top:16px;
+  }
+  .col-tts{display:flex;align-items:center;justify-content:center;min-height:0;min-width:0;}
+  .grid-wrap{width:100%;height:100%;display:flex;align-items:center;justify-content:center;min-height:0;}
+
+  .grid{
+    display:grid;
+    background-color:var(--grid-line);
+    gap:1px;border:2px solid var(--grid-line);border-radius:4px;overflow:hidden;
+    height:min(100%, 78vh);
+    max-width:100%;
+  }
+  .cell{
+    background:#fff;display:flex;align-items:center;justify-content:center;
+    font-weight:700;position:relative;aspect-ratio:1/1;
+  }
+  .cell.empty{background-color:var(--grid-line);}
+  .cell .number{position:absolute;top:1px;left:3px;font-size:9px;color:#94a3b8;font-weight:500;}
+  .cell .letter{opacity:0;transition:opacity .35s ease;font-size:clamp(9px,1.6vw,20px);}
+  .cell.revealed{background:#ecfdf5;}
+  .cell.revealed .letter{opacity:1;color:var(--answered);}
+
+  .col-clue{
+    min-height:0;display:flex;flex-direction:column;background:var(--card);
+    border:1px solid var(--border);border-radius:14px;padding:16px 16px 8px;
+  }
+  .clues-box{display:flex;flex-direction:column;min-height:0;height:100%;}
+  .clues-box h3{
+    margin:0 0 10px;color:var(--primary-dark);font-size:16px;font-weight:700;
+    text-transform:uppercase;letter-spacing:.5px;padding-bottom:10px;border-bottom:2px solid var(--primary);
+    flex:0 0 auto;
+  }
+  .clues-box ul{list-style:none;margin:0;padding:0;overflow-y:auto;flex:1 1 auto;}
+  .clues-box li{
+    display:flex;gap:8px;margin-bottom:8px;font-size:14.5px;line-height:1.4;
+    background:#f8fafc;padding:10px 12px;border-radius:8px;border-left:4px solid #cbd5e1;
+    transition:opacity .5s ease, transform .5s ease, max-height .5s ease;
+    max-height:100px;
+  }
+  .clues-box li .num{font-weight:700;color:var(--primary);flex:0 0 auto;}
+  .clues-box li.fading{opacity:0;transform:translateX(12px);max-height:0;margin:0;padding:0;overflow:hidden;border:0;}
+
+  /* ---------- Remote ---------- */
+  #remote-view{max-width:480px;margin:0 auto;padding:28px 18px;}
+  .remote-card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:22px;box-shadow:0 2px 6px rgba(15,23,42,.05);}
+  .remote-card h2{margin:0 0 16px;font-size:18px;}
+  .connect-row{display:flex;gap:10px;margin-bottom:6px;}
+  #pin-input{
+    flex:1;padding:12px 14px;border:1px solid var(--border);border-radius:10px;font-size:16px;
+    letter-spacing:2px;text-transform:uppercase;text-align:center;
+  }
+  .connect-row button, .role-card.btn-primary{
+    background:var(--primary);color:#fff;border:none;border-radius:10px;
+    padding:12px 18px;font-size:15px;font-weight:600;cursor:pointer;
+  }
+  .connect-row button:hover{background:var(--primary-dark);}
+  #remote-status{font-size:13px;color:var(--muted);margin-top:8px;}
+
+  #remote-controls{margin-top:18px;}
+  .remote-progress{
+    display:flex;justify-content:space-between;align-items:center;
+    background:#eff6ff;color:var(--primary-dark);padding:10px 14px;border-radius:10px;
+    font-weight:600;font-size:14px;margin-bottom:14px;
+  }
+  .remote-group h4{
+    font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);
+    margin:16px 0 8px;
+  }
+  .remote-btn{
+    width:100%;display:flex;align-items:flex-start;gap:10px;text-align:left;
+    padding:13px 14px;margin:0 0 8px;background:#fff;border:1px solid var(--border);
+    border-radius:10px;cursor:pointer;font-size:14.5px;line-height:1.4;color:var(--text);
+    transition:border-color .15s, background .15s;
+  }
+  .remote-btn:hover{border-color:var(--primary);}
+  .remote-btn .badge{
+    flex:0 0 auto;width:24px;height:24px;border-radius:50%;background:var(--primary);color:#fff;
+    font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;
+  }
+  .remote-btn.answered{
+    background:#f0fdf4;border-color:#bbf7d0;color:#15803d;cursor:default;opacity:.85;
+  }
+  .remote-btn.answered .badge{background:var(--answered);}
+  .remote-btn.answered::after{content:"✓ Terjawab";margin-left:auto;font-size:12px;font-weight:700;flex:0 0 auto;}
+  .remote-btn.answered .clue-text{text-decoration:line-through;text-decoration-color:#86efac;}
+
+  @media (max-width:900px){
+    .host-layout{grid-template-columns:1fr;grid-template-rows:auto 1fr 1fr;}
+    .grid{height:auto;width:100%;}
+    body.host-active{overflow:auto;height:auto;}
+  }
+</style>
+</head>
+<body>
+
+<div id="role-selection">
+  <h1>🎮 Game TTS Ice Breaking</h1>
+  <div class="role-cards">
+    <div class="role-card" onclick="initHost()"><span class="icon">💻</span>Layar Utama</div>
+    <div class="role-card" onclick="initRemote()"><span class="icon">📱</span>Remote Control</div>
+  </div>
+</div>
+
+<div id="host-view" class="hidden">
+  <div class="host-topbar">
+    <h1>🎮 TTS Ice Breaking</h1>
+    <div class="host-meta">
+      <span class="progress-badge" id="progress-badge">0 / 0 terjawab</span>
+      <span><span class="status-dot" id="status-dot"></span><span id="host-status">Menunggu remote…</span></span>
+      <span class="pin-badge" id="pin-display">----</span>
+      <button class="btn-ghost" onclick="location.reload()">🔄 Acak Ulang</button>
+    </div>
+  </div>
+  <div class="host-layout">
+    <div class="col-tts"><div class="grid-wrap" id="crossword-board"></div></div>
+    <div class="col-clue"><div class="clues-box"><h3>Mendatar</h3><ul id="clues-across"></ul></div></div>
+    <div class="col-clue"><div class="clues-box"><h3>Menurun</h3><ul id="clues-down"></ul></div></div>
+  </div>
+</div>
+
+<div id="remote-view" class="hidden">
+  <div class="remote-card">
+    <h2>📱 Remote Control</h2>
+    <div class="connect-row">
+      <input type="text" id="pin-input" placeholder="Masukkan PIN" maxlength="4">
+      <button onclick="connectToHost()">Konek</button>
+    </div>
+    <div id="remote-status"></div>
+    <div id="remote-controls" class="hidden">
+      <div class="remote-progress"><span>Progress</span><span id="remote-progress-text">0 / 0</span></div>
+      <div id="buttons-container"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const csvUrl = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vT-fL6-Je1RTUgH3CxSql94voiUziGhW7ye5sjM8noxm1Zwuyl-CZpKpBYWcQcKF00GFkbLX2jHjR-E/pub?output=csv';
+
+let wordList = [];
+let placedWordsMaster = [];
+let peer, connection;               // used by remote
+let hostConnections = [];           // used by host: list of active DataConnections
+let answeredIds = new Set();        // shared state of answered word ids
+
+function fetchData(cb) {
+  Papa.parse(csvUrl, {
+    download: true,
+    header: true,
+    skipEmptyLines: true,
+    complete: (r) => {
+      wordList = r.data
+        .map((row, i) => ({ id: i, word: (row.Kata || '').trim().toUpperCase(), clue: (row.Petunjuk || '').trim() }))
+        .filter(x => x.word && /^[A-Z]+$/.test(x.word));
+      cb();
+    },
+    error: () => {
+      alert('Gagal memuat data soal. Periksa koneksi internet Anda.');
+    }
+  });
+}
+
+/* ================= HOST ================= */
+
+function initHost() {
+  document.getElementById('role-selection').classList.add('hidden');
+  document.getElementById('host-view').classList.remove('hidden');
+  document.body.classList.add('host-active');
+
+  const pin = Math.random().toString(36).substring(2, 6).toUpperCase();
+  peer = new Peer('tts-game-' + pin);
+
+  peer.on('open', () => { document.getElementById('pin-display').innerText = pin; });
+
+  peer.on('connection', (conn) => {
+    hostConnections.push(conn);
+    updateHostStatus();
+    conn.on('open', () => {
+      conn.send({ action: 'sync', answered: [...answeredIds] });
+    });
+    conn.on('data', (d) => {
+      if (d.action === 'reveal') handleReveal(d.wordId);
+    });
+    conn.on('close', () => {
+      hostConnections = hostConnections.filter(c => c !== conn);
+      updateHostStatus();
+    });
+  });
+
+  fetchData(() => generateIntersectingCrossword(wordList));
+}
+
+function updateHostStatus() {
+  const n = hostConnections.length;
+  document.getElementById('host-status').innerText = n > 0 ? `${n} remote terhubung` : 'Menunggu remote…';
+  document.getElementById('status-dot').classList.toggle('on', n > 0);
+}
+
+function updateProgressBadge() {
+  const total = placedWordsMaster.length;
+  document.getElementById('progress-badge').innerText = `${answeredIds.size} / ${total} terjawab`;
+}
+
+function handleReveal(wordId) {
+  if (answeredIds.has(wordId)) return;
+  const w = placedWordsMaster.find(x => x.id === wordId);
+  if (!w) return;
+  answeredIds.add(wordId);
+  revealWordOnBoard(w);
+  hideClueLi(wordId);
+  updateProgressBadge();
+  hostConnections.forEach(c => { if (c.open) c.send({ action: 'answered', wordId }); });
+}
+
+function revealWordOnBoard(w) {
+  for (let i = 0; i < w.word.length; i++) {
+    const r = w.dir === 'down' ? w.row + i : w.row;
+    const c = w.dir === 'across' ? w.col + i : w.col;
+    const cell = document.getElementById(`coord-${r}-${c}`);
+    if (cell) cell.classList.add('revealed');
+  }
+}
+
+function hideClueLi(wordId) {
+  const li = document.getElementById(`clue-${wordId}`);
+  if (!li) return;
+  li.classList.add('fading');
+  setTimeout(() => li.remove(), 550);
+}
+
+/* ---- crossword generation ---- */
+
+function isValidPlacement(grid, word, r, c, dir, size) {
+  for (let k = 0; k < word.length; k++) {
+    const rr = dir === 'down' ? r + k : r;
+    const cc = dir === 'across' ? c + k : c;
+    if (rr < 0 || cc < 0 || rr >= size || cc >= size) return false;
+    const existing = grid[rr][cc];
+    if (existing && existing !== word[k]) return false;
+    if (!existing) {
+      if (dir === 'across') {
+        if (grid[rr - 1] && grid[rr - 1][cc]) return false;
+        if (grid[rr + 1] && grid[rr + 1][cc]) return false;
+      } else {
+        if (grid[rr][cc - 1]) return false;
+        if (grid[rr][cc + 1]) return false;
+      }
+    }
+  }
+  const br = dir === 'down' ? r - 1 : r, bc = dir === 'across' ? c - 1 : c;
+  const ar = dir === 'down' ? r + word.length : r, ac = dir === 'across' ? c + word.length : c;
+  if (br >= 0 && bc >= 0 && grid[br] && grid[br][bc]) return false;
+  if (ar < size && ac < size && grid[ar] && grid[ar][ac]) return false;
+  return true;
+}
+
+function generateIntersectingCrossword(data) {
+  if (!data.length) {
+    document.getElementById('crossword-board').innerHTML = '<p>Tidak ada data soal ditemukan.</p>';
+    return;
+  }
+  const size = 31;
+  let grid = Array(size).fill(null).map(() => Array(size).fill(''));
+  let placed = [];
+  let words = [...data].sort((a, b) => b.word.length - a.word.length);
+
+  const first = words.shift();
+  const startRow = Math.floor(size / 2);
+  const startCol = Math.floor(size / 2) - Math.floor(first.word.length / 2);
+  for (let i = 0; i < first.word.length; i++) grid[startRow][startCol + i] = first.word[i];
+  placed.push({ ...first, row: startRow, col: startCol, dir: 'across' });
+
+  let queue = words;
+  let attempts = new Map();
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+    let positions = [];
+    for (const p of placed) {
+      for (let i = 0; i < current.word.length; i++) {
+        for (let j = 0; j < p.word.length; j++) {
+          if (current.word[i] === p.word[j]) {
+            const dir = p.dir === 'across' ? 'down' : 'across';
+            const r = p.dir === 'across' ? p.row - i : p.row + j;
+            const c = p.dir === 'across' ? p.col + j : p.col - i;
+            positions.push({ r, c, dir });
+          }
+        }
+      }
+    }
+    positions.sort(() => Math.random() - 0.5);
+
+    let found = false;
+    for (const pos of positions) {
+      if (isValidPlacement(grid, current.word, pos.r, pos.c, pos.dir, size)) {
+        for (let k = 0; k < current.word.length; k++) {
+          const rr = pos.dir === 'down' ? pos.r + k : pos.r;
+          const cc = pos.dir === 'across' ? pos.c + k : pos.c;
+          grid[rr][cc] = current.word[k];
+        }
+        placed.push({ ...current, row: pos.r, col: pos.c, dir: pos.dir });
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      const tries = (attempts.get(current.id) || 0) + 1;
+      attempts.set(current.id, tries);
+      if (tries <= queue.length + 1) queue.push(current);
+      // else: word cannot be connected, skip it silently
+    }
+  }
+
+  const { cropped, rows, cols } = cropAndNumber(grid, size, placed);
+  placedWordsMaster = placed;
+  renderGrid(cropped, rows, cols, placed);
+  renderClueLists(placed);
+  updateProgressBadge();
+}
+
+function cropAndNumber(grid, size, placed) {
+  let minR = size, maxR = -1, minC = size, maxC = -1;
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      if (grid[r][c]) { if (r < minR) minR = r; if (r > maxR) maxR = r; if (c < minC) minC = c; if (c > maxC) maxC = c; }
+    }
+  }
+  minR = Math.max(0, minR - 1); minC = Math.max(0, minC - 1);
+  maxR = Math.min(size - 1, maxR + 1); maxC = Math.min(size - 1, maxC + 1);
+  const rows = maxR - minR + 1, cols = maxC - minC + 1;
+
+  placed.forEach(w => { w.row -= minR; w.col -= minC; });
+
+  const cropped = Array(rows).fill(null).map(() => Array(cols).fill(''));
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cropped[r][c] = grid[minR + r][minC + c];
+
+  const numberGrid = Array(rows).fill(null).map(() => Array(cols).fill(null));
+  let num = 1;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (!cropped[r][c]) continue;
+      const startsAcross = (c === 0 || !cropped[r][c - 1]) && (c + 1 < cols && cropped[r][c + 1]);
+      const startsDown = (r === 0 || !cropped[r - 1][c]) && (r + 1 < rows && cropped[r + 1][c]);
+      if (startsAcross || startsDown) { numberGrid[r][c] = num; num++; }
+    }
+  }
+  placed.forEach(w => { w.num = numberGrid[w.row][w.col]; });
+
+  return { cropped, rows, cols };
+}
+
+function renderGrid(grid, rows, cols, placed) {
+  const wrap = document.getElementById('crossword-board');
+  wrap.innerHTML = '';
+  const el = document.createElement('div');
+  el.className = 'grid';
+  el.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+  el.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
+  el.style.aspectRatio = `${cols} / ${rows}`;
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const cell = document.createElement('div');
+      cell.id = `coord-${r}-${c}`;
+      if (grid[r][c]) {
+        cell.className = 'cell';
+        const s = placed.find(w => w.row === r && w.col === c && w.num);
+        if (s) cell.innerHTML = `<span class="number">${s.num}</span>`;
+        cell.innerHTML += `<span class="letter">${grid[r][c]}</span>`;
+      } else {
+        cell.className = 'cell empty';
+      }
+      el.appendChild(cell);
+    }
+  }
+  wrap.appendChild(el);
+}
+
+function renderClueLists(placed) {
+  const acrossEl = document.getElementById('clues-across');
+  const downEl = document.getElementById('clues-down');
+  acrossEl.innerHTML = ''; downEl.innerHTML = '';
+  const sorted = [...placed].sort((a, b) => a.num - b.num);
+  sorted.forEach(w => {
+    const li = document.createElement('li');
+    li.id = `clue-${w.id}`;
+    li.innerHTML = `<span class="num">${w.num}.</span><span>${w.clue}</span>`;
+    (w.dir === 'across' ? acrossEl : downEl).appendChild(li);
+  });
+}
+
+/* ================= REMOTE ================= */
+
+function initRemote() {
+  document.getElementById('role-selection').classList.add('hidden');
+  document.getElementById('remote-view').classList.remove('hidden');
+}
+
+function connectToHost() {
+  const pin = document.getElementById('pin-input').value.trim().toUpperCase();
+  if (!pin) return;
+  document.getElementById('remote-status').innerText = 'Menghubungkan…';
+  peer = new Peer();
+  peer.on('open', () => {
+    connection = peer.connect('tts-game-' + pin);
+    connection.on('open', () => {
+      document.getElementById('remote-status').innerText = '✅ Terhubung ke layar utama';
+      document.getElementById('remote-controls').classList.remove('hidden');
+      fetchData(() => renderRemoteButtons());
+    });
+    connection.on('data', (d) => {
+      if (d.action === 'sync') {
+        d.answered.forEach(id => markRemoteAnswered(id));
+        updateRemoteProgress();
+      } else if (d.action === 'answered') {
+        markRemoteAnswered(d.wordId);
+        updateRemoteProgress();
+      }
+    });
+    connection.on('close', () => {
+      document.getElementById('remote-status').innerText = '❌ Koneksi terputus';
+    });
+  });
+  peer.on('error', (err) => {
+    document.getElementById('remote-status').innerText = '❌ Gagal konek: PIN salah atau layar utama belum siap.';
+  });
+}
+
+let remoteAnsweredIds = new Set();
+
+function renderRemoteButtons() {
+  const container = document.getElementById('buttons-container');
+  container.innerHTML = wordList.map(item => `
+    <button class="remote-btn" id="remote-btn-${item.id}" onclick="sendReveal(${item.id})">
+      <span class="badge">${item.word.length}</span>
+      <span class="clue-text"><strong>${item.word}</strong> — ${item.clue}</span>
+    </button>
+  `).join('');
+  updateRemoteProgress();
+}
+
+function sendReveal(id) {
+  if (remoteAnsweredIds.has(id)) return;
+  connection.send({ action: 'reveal', wordId: id });
+}
+
+function markRemoteAnswered(id) {
+  remoteAnsweredIds.add(id);
+  const btn = document.getElementById(`remote-btn-${id}`);
+  if (btn) { btn.classList.add('answered'); btn.onclick = null; }
+}
+
+function updateRemoteProgress() {
+  const total = wordList.length;
+  document.getElementById('remote-progress-text').innerText = `${remoteAnsweredIds.size} / ${total}`;
+}
+</script>
+</body>
+</html>
